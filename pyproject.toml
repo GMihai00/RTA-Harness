@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rta-harness"
+version = "0.1.0"
+description = "Config-driven agent orchestration with Copilot, Ollama, HTTP and MCP tools."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "microsoft-copilot-sdk==2.0.4",
+    "fastmcp>=2.13.3,<2.14",
+    "mcp>=1.22,<1.23",
+    "ollama>=0.6.1,<0.7",
+    "httpx>=0.28.1,<0.29",
+    "opentelemetry-api>=1.43,<2",
+    "opentelemetry-sdk>=1.43,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.43,<2",
+    "python-dotenv>=1.2.1,<2",
+]
+
+[project.scripts]
+rta-harness = "rta_harness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+

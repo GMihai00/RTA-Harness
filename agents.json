@@ -1,0 +1,31 @@
+{
+  "defaults": {
+    "agent": "coordinator",
+    "provider": "ghcopilot",
+    "model": "auto",
+    "message": null,
+    "managedCopilotFallback": true,
+    "timeout": 600,
+    "stream": true,
+    "reasoningSummary": "detailed",
+    "knowledgeExtractor": "none"
+  },
+  "delegationPrompt": "Answer directly when appropriate. Delegate focused tasks to the available specialist when useful, then synthesize its findings. Clearly report unavailable information and failed tool calls.",
+  "mcpServers": {},
+  "agents": [
+    {
+      "id": "coordinator",
+      "name": "coordinator",
+      "description": "Coordinates tasks and synthesizes specialist findings.",
+      "systemPrompt": "You are a general-purpose assistant. Be accurate and distinguish evidence from assumptions.",
+      "delegates": ["analyst"]
+    },
+    {
+      "id": "analyst",
+      "name": "analyst",
+      "description": "Analyzes a focused question and returns concise findings.",
+      "systemPrompt": "Analyze the delegated task. Return findings, supporting evidence and unresolved questions without inventing facts."
+    }
+  ]
+}
+
