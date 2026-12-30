@@ -66,7 +66,7 @@ def _normalize_json_numbers(value: object) -> object:
 
 
 def format_mcp_content(result: CallToolResult) -> str:
-    """Extract payloads without Python content-block representations or duplicate JSON."""
+    """Extract payloads without Python content-block representations or duplicate JSON. tst"""
     parts = []
     structured_in_text = False
     structured = _normalize_json_numbers(result.structured_content)
