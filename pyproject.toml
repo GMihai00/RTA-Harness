@@ -7,7 +7,7 @@ name = "rta-harness"
 version = "0.1.0"
 description = "Config-driven agent orchestration with Copilot, Ollama and MCP tools."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "microsoft-copilot-sdk==2.0.4",
     "fastmcp>=2.13.3,<2.14",

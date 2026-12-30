@@ -1,7 +1,7 @@
 # RTA Harness
 
 Research Traceable Agent Harness (RTA Harness) is a standalone Python agent harness that merges in capabilities of common model providers while adding full system traceability by orchestrating OTel events, spans and traces on every tool/model/agent call. Distribution:
-`rta-harness`; Python imports: `rta_harness`. Requires Python 3.11 or newer.
+`rta-harness`; Python imports: `rta_harness`. Requires Python 3.12 or newer.
 
 ## Install
 
@@ -150,13 +150,13 @@ It exports **traces**, not a separate stream of application logs or metrics.
 
 #### What appears in a trace
 
-| Span | Meaning and useful fields |
-| --- | --- |
-| `agent.run` | An agent turn: input, final output, status and provider-reported token totals when available. Copilot turns also include the model and `session.id`. |
-| `agent.call` | Delegation to another agent: target `agent.name`, delegated task and returned findings. The local/Ollama path can contain an extra delegation wrapper. |
-| `model.call` | An Ollama model invocation: model name, latest message, output, duration and reported tokens. |
-| `assistant.message` | A completed Copilot SDK assistant message: model, message/API-call identifiers when supplied, phase, text and structured tool requests. |
-| `mcp.call` | A registered MCP tool invocation: `tool.name`, input arguments, output and error status when the tool fails. |
+| Span                  | Meaning and useful fields                                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent.run`         | An agent turn: input, final output, status and provider-reported token totals when available. Copilot turns also include the model and `session.id`.   |
+| `agent.call`        | Delegation to another agent: target `agent.name`, delegated task and returned findings. The local/Ollama path can contain an extra delegation wrapper. |
+| `model.call`        | An Ollama model invocation: model name, latest message, output, duration and reported tokens.                                                            |
+| `assistant.message` | A completed Copilot SDK assistant message: model, message/API-call identifiers when supplied, phase, text and structured tool requests.                  |
+| `mcp.call`          | A registered MCP tool invocation: `tool.name`, input arguments, output and error status when the tool fails.                                           |
 
 A typical Copilot delegation has this shape; actual order and repetition depend
 on the model's decisions:
@@ -204,7 +204,6 @@ The `--trace` option defaults to local Phoenix unless an OTLP endpoint is config
    Do not start a second instance if port 6006 is already in use. This example
    has no persistent storage; configure persistence and pin a published image
    version for reproducible experiment tracking.
-
 2. **Enable export when starting the harness:**
 
    ```bash
@@ -219,11 +218,10 @@ The `--trace` option defaults to local Phoenix unless an OTLP endpoint is config
    and call it once before constructing agents. It targets
    `http://localhost:6006/v1/traces`; retain the returned provider for
    flushing/shutdown.
-
 3. **Open [Phoenix](http://localhost:6006)** and inspect the traces view. Find
    the run by start time, model or input, then open its span tree.
-
 4. **Follow the evidence through the tree:**
+
    - At the coordinator `agent.run`, check the original task and final answer.
    - At `agent.call`, inspect the exact delegated task and specialist response.
      This exposes lost identifiers, incomplete instructions or irrelevant
@@ -239,7 +237,6 @@ The `--trace` option defaults to local Phoenix unless an OTLP endpoint is config
    - Check error spans and their parents. A tool failure can be returned to the
      model as an explicit failure while the overall turn still finishes
      successfully; a green root span does not mean every child call succeeded.
-
 5. **Interpret time and tokens carefully.** `agent.run` covers the full turn;
    `mcp.call` covers a tool round trip, and Ollama's `model.call` covers its model
    invocation. Copilot `assistant.message` spans describe completed events,
@@ -375,8 +372,7 @@ lives with delegation, MCP registration, and token-usage tracking.
 are shared library infrastructure; telemetry contains both tracing setup and
 per-agent instrumentation. [Knowledge extractors](src/rta_harness/knowledge/)
 stay separate, and [tools](src/rta_harness/tools/) contains only the CLI and
-fleet configuration. Package-level imports such as `from rta_harness import
-AuthProvider, setup_tracing` work independently of the CLI.
+fleet configuration. Package-level imports such as `from rta_harness import AuthProvider, setup_tracing` work independently of the CLI.
 
 Keep the MCP client open for the entire conversation and register tools and
 subagents before the first Copilot turn.
@@ -389,6 +385,21 @@ not additional CLI flags in this extraction. Callers must validate structured
 responses, particularly the schema-instructed JSON path used for Claude models.
 
 ## Tests and builds
+
+The [PR package checks workflow](.github/workflows/pr-checks.yml) runs when a
+pull request targeting `master` is opened, updated with new commits, or
+reopened, if it changes `src/`, `pyproject.toml`, the PR workflow itself, or
+the [shared Grype workflow](.github/workflows/grype-audit.yml). One job builds
+and installs the wheel, then runs the unit tests. A separate Grype job scans
+the resolved Python dependencies and fails on high or critical findings.
+Lower-severity findings are reported without failing the PR audit.
+
+The [package CI workflow](.github/workflows/package-ci.yml) runs on pushes to
+`master`, including merged pull requests, that change files under `src/` or
+the root `pyproject.toml`. It builds a wheel and runs two independent
+dependency audits: `pip-audit` fails on any known vulnerability it finds,
+while Grype uses the same high-or-critical threshold as the PR check.
+Check the **Actions** tab for build failures or audit findings.
 
 Run the tests and build a wheel from the repository root:
 
@@ -411,6 +422,24 @@ omit `--no-deps` from the install command.
 Tests use synthetic data, mock provider sessions, and an
 in-memory trace exporter. No running models, MCP servers, Phoenix instance or
 datasets are needed.
+
+## Publishing to PyPI
+
+The [publish workflow](.github/workflows/publish-package.yml) runs only when
+manually dispatched from `master` in the **Actions** tab:
+
+1. Run **Publish Python package** with `operation: prepare` and choose a
+   `patch`, `minor`, or `major` bump. It opens a PR updating `pyproject.toml`.
+2. Review and merge the version-bump PR.
+3. Run the workflow again with `operation: publish` and the merged PR number.
+   The workflow checks the version on `master`, runs Package CI (wheel build,
+   `pip-audit`, and Grype), and publishes a wheel only if all checks pass.
+
+One-time setup: allow GitHub Actions to create pull requests in **Settings →
+Actions → General**. Create a GitHub environment named `pypi`, restrict it
+to `master`, and configure a [Trusted Publisher on PyPI](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+for this repository, workflow `publish-package.yml`, and environment `pypi`.
+Use a pending publisher for the first upload. No PyPI API token is needed.
 
 ## Extraction boundary
 
