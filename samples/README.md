@@ -1,0 +1,98 @@
+# Samples
+
+Runnable examples for `rta-harness`. Install the package first (see the
+[main README](../README.md#install)), then run from the repository root.
+
+| Sample | Shows |
+| --- | --- |
+| [copilot_agent.py](./copilot_agent.py) | A single Copilot SDK agent. |
+| [ollama_agent.py](./ollama_agent.py) | A single local Ollama agent, with optional image input. |
+| [multi_agent.py](./multi_agent.py) | A Copilot coordinator delegating to `researcher` and `reviewer` specialists (Copilot or Ollama), with optional MCP tools and Phoenix tracing. |
+| [agents.json](./agents.json) | The same multi-agent fleet, configured for the `rta-harness` CLI. |
+
+## Starting the model servers
+
+### Copilot runtime
+
+Install and sign in to the GitHub Copilot CLI once:
+
+```bash
+npm install -g @github/copilot
+copilot login
+```
+
+Start a local headless runtime in a separate terminal and point the samples at it:
+
+```bash
+copilot --headless --port 4321
+export COPILOT_CLI_URL=localhost:4321
+```
+
+If `COPILOT_CLI_URL` is not set, the Copilot SDK starts and stops its own
+runtime for each run. Running a separate server avoids that startup cost and
+lets several scripts share one runtime.
+
+### Ollama
+
+Install Ollama (Linux; see [ollama.com/download](https://ollama.com/download)
+for other platforms), start the server, and pull a model:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama serve                 # listens on http://localhost:11434
+ollama pull qwen3:8b         # in another terminal
+ollama list                  # check the model is installed
+export OLLAMA_MODEL=qwen3:8b
+```
+
+On Linux the installer usually registers a systemd service. If `ollama serve`
+reports that the address is already in use, the server is already running.
+Pull a vision model such as `llava` to run the image example.
+
+## Copilot agent
+
+```bash
+python samples/copilot_agent.py "Explain what an MCP server is in two sentences."
+```
+
+Set `COPILOT_MODEL` to choose a model (the default is `auto`).
+
+## Ollama agent
+
+Requires a running Ollama server and an installed model (see above).
+
+```bash
+OLLAMA_MODEL=qwen3:8b python samples/ollama_agent.py "What is a vector database?"
+OLLAMA_MODEL=llava python samples/ollama_agent.py "Describe this image." --image photo.png
+```
+
+## Multi-agent
+
+```bash
+# Copilot coordinator + Copilot specialists
+python samples/multi_agent.py "Compare SQLite and PostgreSQL for a small web app."
+
+# Copilot coordinator + local Ollama specialists
+python samples/multi_agent.py --specialist-provider ollama "..."
+
+# Give the researcher tools from a streamable HTTP MCP server
+python samples/multi_agent.py --mcp-url http://localhost:8000/mcp "..."
+
+# Export traces to a local Phoenix dashboard (http://localhost:6006)
+python samples/multi_agent.py --trace "..."
+```
+
+Copilot agents need tools and sub-agents registered before their first
+`chat()`, so registration happens before the coordinator is called.
+
+## Multi-agent from the CLI
+
+```bash
+rta-harness --config samples/agents.json list
+rta-harness --config samples/agents.json chat \
+  --message "Compare SQLite and PostgreSQL for a small web app."
+
+# Use the local Copilot server started above
+rta-harness --config samples/agents.json chat --url localhost:4321 \
+  --message "Compare SQLite and PostgreSQL for a small web app."
+```

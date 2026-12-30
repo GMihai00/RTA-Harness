@@ -1,0 +1,36 @@
+{
+  "defaults": {
+    "agent": "coordinator",
+    "provider": "ghcopilot",
+    "model": "auto",
+    "managedCopilotFallback": true,
+    "enableBuiltinTools": false,
+    "timeout": 600,
+    "stream": true,
+    "reasoningSummary": "none",
+    "knowledgeExtractor": "none"
+  },
+  "delegationPrompt": "Delegate focused tasks to the available specialists, then synthesize their findings.",
+  "mcpServers": {},
+  "agents": [
+    {
+      "id": "coordinator",
+      "name": "coordinator",
+      "description": "Plans work and synthesizes specialist findings.",
+      "systemPrompt": "Break the request into focused tasks, delegate them, and give a final answer.",
+      "delegates": ["researcher", "reviewer"]
+    },
+    {
+      "id": "researcher",
+      "name": "researcher",
+      "description": "Gathers facts, trade-offs and evidence for a focused question.",
+      "systemPrompt": "Research the delegated task. Return facts and trade-offs; flag uncertainty."
+    },
+    {
+      "id": "reviewer",
+      "name": "reviewer",
+      "description": "Critically reviews a draft answer for errors and gaps.",
+      "systemPrompt": "Review the provided draft. List concrete errors, gaps and risky claims."
+    }
+  ]
+}

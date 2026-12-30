@@ -390,10 +390,23 @@ responses, particularly the schema-instructed JSON path used for Claude models.
 
 ## Tests and builds
 
+Run the tests and build a wheel from the repository root:
+
 ```bash
-python -m unittest discover -s tests -v
-python -m pip wheel --no-deps . --wheel-dir dist
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m pip wheel --no-deps . --wheel-dir dist
 ```
+
+The wheel is written to `dist/`. To install it into the project virtual
+environment and use the rebuilt CLI:
+
+```bash
+.venv/bin/python -m pip install --no-deps --force-reinstall dist/rta_harness-0.1.0-py3-none-any.whl
+.venv/bin/rta-harness --help
+```
+
+For a fresh environment that does not already have the dependencies installed,
+omit `--no-deps` from the install command.
 
 Tests use synthetic data, mock provider sessions, and an
 in-memory trace exporter. No running models, MCP servers, Phoenix instance or
