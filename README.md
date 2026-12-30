@@ -449,10 +449,12 @@ Run workflow** and select `master`. The
 and audits resolved dependencies with Grype and `pip-audit`. It does not run
 unit tests or publish anything.
 
-If a scan job fails, the workflow opens a "Vulnerability scan failed on master"
-issue or comments on the existing open issue with a link to the run. Scan jobs
-can also fail because of errors, so check the run for details. Package CI and
-publish runs do not create issues.
+All scan failures use a single "Vulnerability scan failed on master" tracking
+issue, even if multiple scanners report the same vulnerability. The workflow
+comments with a link to the run if the issue already exists, even if it is
+closed. It does not reopen closed issues. Scan jobs can also fail because of
+errors, so check the run for details. Package CI and publish runs do not
+create issues.
 
 The weekly schedule is disabled. To enable it, uncomment `schedule` in the
 workflow; GitHub will run it Mondays at 06:17 UTC on the default branch, which
