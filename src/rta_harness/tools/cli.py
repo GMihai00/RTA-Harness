@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path
 import shlex
+import socket
 import sys
 from typing import Sequence
 from urllib.parse import urlparse
@@ -22,16 +23,15 @@ from dotenv import load_dotenv
 from fastmcp.client import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
-from .config import DEFAULT_CONFIG_PATH, FleetConfig, load_fleet_config
-from .copilot_agent import CopilotMCPAgent
-from .knowledge_extractor import (
+from ..copilot_agent import CopilotMCPAgent
+from ..knowledge.knowledge_extractor import (
     IKnowledgeExtractor,
     LLMDelegatedKnowledgeExtractor,
     SemanticRelevanceKnowledgeExtractor,
 )
-from .ollama_agent import OllamaMCPAgent
-from .remote_agent import RemoteAgent
-from .tracing import is_port_open, setup_tracing
+from ..ollama_agent import OllamaMCPAgent
+from ..telemetry.tracing import setup_phoenix_tracing, setup_tracing
+from .config import FleetConfig, load_fleet_config
 
 
 REPL_COMMANDS = {
@@ -147,8 +147,10 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=DEFAULT_CONFIG_PATH,
-        help="Fleet JSON config (default: agents.json in the current directory).",
+        help=(
+            "Fleet JSON config (default: agents.json in the current directory, "
+            "then ~/agents.json if it is missing)."
+        ),
     )
     parser.add_argument(
         "--env-file",
@@ -163,7 +165,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trace",
         action="store_true",
-        help="Enable tracing to a local Phoenix dashboard on localhost:6006.",
+        help="Enable OTLP/HTTP tracing (default collector: local Phoenix).",
     )
     parser.add_argument(
         "--log-level",
@@ -194,7 +196,7 @@ def create_parser() -> argparse.ArgumentParser:
     chat_parser.add_argument(
         "-p",
         "--provider",
-        choices=("ollama", "ghcopilot", "remote"),
+        choices=("ollama", "ghcopilot"),
         help="Model provider (defaults to defaults.provider in the config).",
     )
     chat_parser.add_argument(
@@ -203,7 +205,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     chat_parser.add_argument(
         "--url",
-        help="Copilot CLI server URL or remote agent base URL.",
+        help="Copilot CLI server URL.",
     )
     chat_parser.add_argument(
         "--managed-copilot-fallback",
@@ -319,14 +321,6 @@ def _validate_chat_args(
         )
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
-    if args.provider == "remote" and not args.url:
-        parser.error("--url is required when --provider remote is used")
-    if args.provider == "remote" and args.knowledge_extractor == "delegated":
-        if not args.knowledge_extractor_provider:
-            parser.error(
-                "--knowledge-extractor-provider is required for delegated "
-                "extraction with --provider remote"
-            )
     if args.image and not args.message:
         parser.error("--image requires a one-shot --message")
     if args.mcp_url and not config.mcp_servers:
@@ -348,12 +342,20 @@ def _copilot_endpoint(args: argparse.Namespace) -> tuple[str, int] | None:
     return parsed.hostname, port
 
 
+def _is_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _prepare_copilot_connection(
     args: argparse.Namespace,
     renderer: CLIStreamRenderer | None,
 ) -> None:
     endpoint = _copilot_endpoint(args)
-    if endpoint is None or is_port_open(*endpoint):
+    if endpoint is None or _is_port_open(*endpoint):
         return
 
     message = (
@@ -387,13 +389,12 @@ def _build_knowledge_extractor(
     options = (
         {"cli_url": args.url, "timeout": args.timeout}
         if provider == "ghcopilot"
-        else {}
+        else {"think": False}
     )
     extractor_agent = agent_class(
         model,
         "knowledge-extractor-agent",
         "Extract only task-relevant facts from conversation history and return strict JSON.",
-        think=False,
         agent_description="Compacts agent history for delegation.",
         **options,
     )
@@ -405,17 +406,6 @@ async def _build_agents(
     config: FleetConfig,
     stream_handler=None,
 ) -> dict:
-    if args.provider == "remote":
-        selected = config.agents[args.agent]
-        return {
-            selected.id: RemoteAgent(
-                agent_name=selected.name,
-                endpoint=args.url,
-                timeout=args.timeout,
-                agent_description=selected.description,
-            )
-        }
-
     knowledge_extractor, extractor_agent = _build_knowledge_extractor(args)
     agent_class = (
         CopilotMCPAgent if args.provider == "ghcopilot" else OllamaMCPAgent
@@ -425,6 +415,7 @@ async def _build_agents(
             "cli_url": args.url,
             "timeout": args.timeout,
             "reasoning_summary": args.reasoning_summary,
+            "enable_builtin_tools": config.default_enable_builtin_tools,
             **({"reasoning_effort": args.reasoning_effort}
                if getattr(args, "reasoning_effort", None) else {}),
         }
@@ -439,21 +430,26 @@ async def _build_agents(
             system_prompt = (
                 f"{system_prompt.rstrip()}\n\n{config.delegation_prompt}"
             )
+        agent_options = dict(provider_options)
+        if args.provider == "ghcopilot":
+            if (
+                agent_config.id == args.agent
+                and getattr(args, "response_schema", None) is not None
+            ):
+                agent_options["response_schema"] = args.response_schema
+        else:
+            agent_options["think"] = agent_config.think
         agents[agent_config.id] = agent_class(
             args.model,
             agent_config.name,
             system_prompt,
-            think=agent_config.think,
             agent_description=agent_config.description,
             knowledge_extractor=(
                 knowledge_extractor
                 if agent_config.use_knowledge_extractor
                 else None
             ),
-            **provider_options,
-            **({"response_schema": args.response_schema}
-               if args.provider == "ghcopilot" and agent_config.id == args.agent
-               and getattr(args, "response_schema", None) is not None else {}),
+            **agent_options,
         )
         agents[agent_config.id].stream_handler = stream_handler
         agents[agent_config.id]._cli_delegation_prompt_applied = (
@@ -486,7 +482,7 @@ async def _register_mcp_tools(
     args: argparse.Namespace,
     config: FleetConfig,
 ) -> None:
-    if args.no_mcp or args.provider == "remote":
+    if args.no_mcp:
         return
 
     for index, server in enumerate(config.mcp_servers.values()):
@@ -847,7 +843,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise FileNotFoundError(f"Environment file does not exist: {path}")
             load_dotenv(path, override=False)
         if args.trace:
-            setup_tracing()
+            if os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.environ.get(
+                "OTEL_EXPORTER_OTLP_ENDPOINT"
+            ):
+                setup_tracing()
+            else:
+                setup_phoenix_tracing()
         if args.command == "chat":
             args.fleet_config = load_fleet_config(args.config)
             _validate_chat_args(parser, args, args.fleet_config)

@@ -14,6 +14,11 @@ python3 -m venv .venv
 .venv/bin/rta-harness list
 ```
 
+For a non-editable install, rebuild and reinstall with
+`.venv/bin/python -m pip install .`, then exit the running CLI and start
+`.venv/bin/rta-harness` again. The supported provider values are `ghcopilot`
+and `ollama`; change any `defaults.provider` set to `remote` before restarting.
+
 For another Python project, install this directory with that project's
 interpreter:
 
@@ -73,12 +78,13 @@ rta-harness chat \
   --provider ollama --model YOUR_LOCAL_MODEL
 ```
 
-`python -m rta_harness` and `python -m rta_harness.cli` expose the same CLI.
+`python -m rta_harness` and `python -m rta_harness.tools.cli` expose the same CLI.
 When no CLI or configured message is supplied, the interactive REPL starts;
 `/help` lists its commands.
-The default config is `agents.json` relative to the current working directory,
-not the installation location. Provider services are not launched by this
-package, except for the Copilot SDK's optional managed runtime.
+Without `--config`, the CLI looks for `agents.json` in the current working
+directory, then tries `~/agents.json` if the local file is missing. Passing
+`--config` uses only the specified path. Provider services are not launched
+by this package, except for the Copilot SDK's optional managed runtime.
 
 ### MCP tools
 
@@ -109,6 +115,10 @@ Merge those fields into a complete fleet config and set `defaults.agent` to
 connections. The CLI coordinator can delegate to every other configured agent;
 non-coordinator agents use their configured `delegates`.
 
+To also expose Copilot's built-in tools, set `"enableBuiltinTools": true`
+inside `defaults`. The setting is off by default and applies to Copilot fleet
+agents (including specialists), not Ollama or the separate history extractor.
+
 Environment files are **not automatically discovered or loaded**. Export
 credentials in the calling environment or explicitly use:
 
@@ -133,10 +143,10 @@ evidence.
 
 Importing the library does not probe ports, configure global tracing or start
 an exporter. Agents use the host application's OTel provider if one is already
-configured. The optional [tracing helper](src/rta_harness/tracing.py) installs a
-`TracerProvider`, a `BatchSpanProcessor` and an OTLP/HTTP exporter targeting
-`http://localhost:6006/v1/traces`. It exports **traces**, not a separate stream
-of application logs or metrics.
+configured. The optional [tracing helper](src/rta_harness/telemetry/tracing.py)
+creates a provider with batched span export. It uses standard OpenTelemetry
+settings for OTLP/HTTP unless given an explicit endpoint or a custom exporter.
+It exports **traces**, not a separate stream of application logs or metrics.
 
 #### What appears in a trace
 
@@ -179,7 +189,7 @@ its own trace.
 
 **Arize Phoenix** is the LLM-focused dashboard referred to here. It is not the
 same product as the **.NET Aspire dashboard**, which is a general OTel viewer.
-The built-in `--trace` option is wired to local Phoenix, not Aspire.
+The `--trace` option defaults to local Phoenix unless an OTLP endpoint is configured.
 
 1. **Start Phoenix before the harness.** Reuse your existing dashboard launch
    command if you have one. Alternatively, with Docker installed, this starts
@@ -205,8 +215,10 @@ The built-in `--trace` option is wired to local Phoenix, not Aspire.
 
    Provider, model and initial message still come from the fleet config.
    For multiple interactive turns, remove `defaults.message` or set it to
-   `null`. For library use, call `setup_tracing()` once before constructing
-   agents and retain the returned provider for flushing/shutdown.
+   `null`. For library use, import `setup_phoenix_tracing` from `rta_harness`
+   and call it once before constructing agents. It targets
+   `http://localhost:6006/v1/traces`; retain the returned provider for
+   flushing/shutdown.
 
 3. **Open [Phoenix](http://localhost:6006)** and inspect the traces view. Find
    the run by start time, model or input, then open its span tree.
@@ -244,13 +256,9 @@ The built-in `--trace` option is wired to local Phoenix, not Aspire.
   automatically stored as its own trace span.
 - `mcp.call` is a client-side span. The harness does not automatically inject
   trace headers into MCP requests or instrument MCP server internals.
-  `RemoteAgent` likewise does not currently add HTTP/client spans or propagate
-  trace headers. Instrument those services separately when server-side
-  visibility is needed.
-- The helper checks whether `localhost:6006` accepts a TCP connection **once at
-  startup**. If Phoenix is unavailable, it installs a provider without an
-  exporter; start Phoenix and restart the harness with `--trace`. An open port
-  and the message `Tracing enabled` do not prove successful OTLP ingestion.
+  Instrument those services separately when server-side visibility is needed.
+- Tracing setup does not probe the collector. Connectivity or authentication
+  failures are reported by the exporter when it attempts to send spans.
 - Export is batched, so allow a short delay and refresh the dashboard. A hard
   kill can lose pending spans. A still-open parent span is not exported until
   it ends, and silence in the dashboard alone does not establish that a run
@@ -274,24 +282,21 @@ is `http://localhost:4318` and its UI is at `http://localhost:18888`; collector
 authentication and actual port mappings depend on how it is started. Phoenix's
 LLM-specific presentation is not guaranteed in a generic viewer.
 
-To select a different collector, configure OTel in your embedding application
-instead of using `--trace`. For example, set
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4318/v1/traces` and use:
+To select a different collector in the CLI, set the traces endpoint (full
+URL) or the base `OTEL_EXPORTER_OTLP_ENDPOINT`:
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4318/v1/traces rta-harness --trace
+```
+
+In Python, `setup_tracing()` reads the same environment variables or accepts
+an explicit endpoint. For example:
 
 ```python
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from rta_harness import setup_tracing
+from rta_harness.tools.cli import main
 
-from rta_harness.cli import main
-
-provider = TracerProvider(
-    resource=Resource.create({"service.name": "rta-harness"})
-)
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-trace.set_tracer_provider(provider)
+provider = setup_tracing(endpoint="http://localhost:4318/v1/traces")
 try:
     raise SystemExit(main(["--config", "agents.json"]))
 finally:
@@ -299,11 +304,11 @@ finally:
     provider.shutdown()
 ```
 
-The exporter in this example reads standard OTel environment configuration,
-including `OTEL_EXPORTER_OTLP_TRACES_HEADERS` if the collector requires
-authentication. The built-in Phoenix helper supplies its endpoint explicitly:
-setting `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` alone does **not** retarget
-`--trace`.
+For authentication, the default exporter reads standard OTel settings such as
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS`. For a different transport or export
+destination, pass `setup_tracing(exporter=my_exporter)` instead. Use
+`register_global=False` if you want to manage the returned provider yourself;
+agents continue using the application's global provider.
 
 See the official [Phoenix Docker guide](https://arize.com/docs/phoenix/self-hosting/deployment-options/docker)
 and [Aspire standalone guide](https://aspire.dev/dashboard/standalone/) for
@@ -318,9 +323,9 @@ from the agent's conversation history, and `/reset` does not delete exported
 traces. Keep collectors private and enable exporting only when those data may
 be sent to and retained by the collector.
 
-Copilot built-in tools are disabled by default; explicitly registered tools
-and delegations are approved automatically. Register only trusted tools and
-endpoints.
+Copilot tool requests are approved automatically, including built-in tool
+requests when enabled. Enable built-ins only in a workspace you trust, and
+register only trusted tools and endpoints.
 
 ## Python API
 
@@ -347,17 +352,38 @@ async def main():
 asyncio.run(main())
 ```
 
-The package also exports `Agent`, `LocalAgent`, `OllamaMCPAgent`,
-`RemoteAgent`, authentication helpers and history extractors. Use
+The package also exports `Agent`, `OllamaMCPAgent`,
+authentication helpers and history extractors. Every agent exposes
+`agent_name`, `agent_description`, `model` and `system_prompt`. Constructors
+take these shared settings explicitly and provider-specific settings as
+keyword arguments (`CopilotAgentOptions`, `OllamaAgentOptions`). Unsupported
+options are logged as warnings and ignored, so callers can reuse an options
+dictionary when switching providers. For example, Copilot ignores Ollama's
+`think`; it does not change Copilot's reasoning behavior. Use
 `agent.register_agents([specialist])` for delegation, and
 `agent.register_tools(client, tools, bound_arguments={...})` for MCP tools.
+Internally, `Agent` owns shared history settings and composes separate
+telemetry, usage tracking, MCP registration, and delegation components.
+Ollama builds tool schemas for each model call that allows tools and handles
+the results in its own loop. Copilot registers tools and callbacks when the
+SDK session starts, and the SDK invokes those callbacks.
+
+Package layout: the concrete agents (`copilot_agent`, `ollama_agent`)
+live at the package root. The [base agent](src/rta_harness/models/agent.py)
+lives with delegation, MCP registration, and token-usage tracking.
+[Authentication](src/rta_harness/auth/) and [telemetry](src/rta_harness/telemetry/)
+are shared library infrastructure; telemetry contains both tracing setup and
+per-agent instrumentation. [Knowledge extractors](src/rta_harness/knowledge/)
+stay separate, and [tools](src/rta_harness/tools/) contains only the CLI and
+fleet configuration. Package-level imports such as `from rta_harness import
+AuthProvider, setup_tracing` work independently of the CLI.
+
 Keep the MCP client open for the entire conversation and register tools and
-subagents before the first Copilot turn. The HTTP `RemoteAgent` expects
-`POST <endpoint>/chat` with `{"message": "..."}` and a response containing
-`{"content": "..."}`.
+subagents before the first Copilot turn.
 
 Fleet configuration loading is available through
-`rta_harness.config.load_fleet_config(path)`. The programmatic Copilot API
+`rta_harness.tools.config.load_fleet_config(path)`. Omitting `path` uses the same
+current-directory-then-home lookup as the CLI. The programmatic Copilot API
 supports reasoning effort and structured response schemas; those options are
 not additional CLI flags in this extraction. Callers must validate structured
 responses, particularly the schema-instructed JSON path used for Claude models.
@@ -369,7 +395,7 @@ python -m unittest discover -s tests -v
 python -m pip wheel --no-deps . --wheel-dir dist
 ```
 
-Tests use synthetic data, mock provider sessions and HTTP transports, and an
+Tests use synthetic data, mock provider sessions, and an
 in-memory trace exporter. No running models, MCP servers, Phoenix instance or
 datasets are needed.
 
@@ -380,9 +406,9 @@ application and its `models` imports are unchanged. Future changes will not
 automatically propagate between the two copies; migrating the application to
 this dependency is a separate step.
 
-The extraction preserves the agent classes and orchestration behavior. The
+The extraction preserves the Copilot and Ollama orchestration behavior. The
 standalone-specific changes are the `rta_harness` namespace, installable
-packaging and CLI entry points, current-directory config lookup, explicit
+packaging and CLI entry points, local and home config lookup, explicit
 environment loading, opt-in tracing and domain-neutral instruction wording.
 Tests tied to clinical benchmark schemas/configs are intentionally excluded.
 No new license grant or package publication is implied.

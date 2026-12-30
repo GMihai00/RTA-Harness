@@ -1,7 +1,6 @@
 """GitHub Copilot SDK agent with MCP tool and sub-agent support."""
 
 import asyncio
-from contextlib import contextmanager
 import json
 import logging
 import math
@@ -24,12 +23,36 @@ from copilot.tools import ToolInvocation, ToolResult
 from fastmcp.client.client import CallToolResult
 from mcp import Tool as MCPTool
 from mcp.types import TextContent
-from opentelemetry import context as otel_context
 from opentelemetry import trace
+from typing import TypedDict, Unpack
 
-from .agent import Agent
-from .knowledge_extractor import IKnowledgeExtractor
-from .token_usage import TokenUsage
+from .models.agent import Agent
+from .knowledge.knowledge_extractor import IKnowledgeExtractor
+from .models.token_usage import TokenUsage
+
+
+class CopilotAgentOptions(TypedDict, total=False):
+    """Copilot SDK and connection options."""
+
+    max_message_queue_depth: int
+    """Delegation results kept for knowledge extraction (default 50)."""
+    hooks: SessionHooks | None
+    """Extra SDK session hooks, merged with the agent's own hooks."""
+    working_directory: str | None
+    cli_url: str | None
+    """``host:port`` of a running Copilot runtime; ``None`` spawns one."""
+    connection_token: str | None
+    """Runtime token (default ``COPILOT_CONNECTION_TOKEN``)."""
+    timeout: float
+    """Seconds to wait for each turn (default 120.0)."""
+    enable_builtin_tools: bool
+    """Expose Copilot's built-in tools as well as custom ones (default False)."""
+    reasoning_summary: str
+    """Streamed reasoning summary detail (default ``"detailed"``)."""
+    reasoning_effort: ReasoningEffort | None
+    """Requested reasoning level; ``None`` leaves it to the runtime."""
+    response_schema: dict | None
+    """JSON schema requested for structured responses."""
 
 
 def _normalize_json_numbers(value: object) -> object:
@@ -79,64 +102,39 @@ class CopilotMCPAgent(Agent):
         model: str = "auto",
         agent_name: str = "copilot-agent",
         system_prompt: str = "",
-        max_message_queue_depth: int = 50,
-        max_recursive_calls: int = 20,
-        think: bool = True,
         agent_description: str = "",
         knowledge_extractor: IKnowledgeExtractor | None = None,
-        hooks: SessionHooks | None = None,
-        working_directory: str | None = None,
-        cli_url: str | None = None,
-        connection_token: str | None = None,
-        timeout: float = 120.0,
-        enable_builtin_tools: bool = False,
-        reasoning_summary: str = "detailed",
-        reasoning_effort: ReasoningEffort | None = None,
-        response_schema: dict | None = None,
+        **options: Unpack[CopilotAgentOptions],
     ):
         """Initialize a lazily connected Copilot agent.
 
-        Compatibility arguments shared with ``OllamaMCPAgent`` are accepted so
-        callers can switch implementations without restructuring setup code.
-        Copilot manages queue depth, recursion, reasoning, and compaction.
+        The Copilot runtime manages recursion, reasoning, and compaction, so
+        Ollama options such as ``think`` and ``max_recursive_calls`` are
+        ignored with a warning.
         """
-        super().__init__(agent_name, agent_description)
-        self.model = model
-        self.system_prompt = system_prompt
-        self.max_message_queue_depth = max_message_queue_depth
-        self.max_recursive_calls = max_recursive_calls
-        self.think = think
-        self.knowledge_extractor = knowledge_extractor
-        self.working_directory = working_directory
-        self.cli_url = cli_url
-        self.connection_token = connection_token or os.getenv("COPILOT_CONNECTION_TOKEN")
-        self.timeout = timeout
-        self.enable_builtin_tools = enable_builtin_tools
-        self.reasoning_summary = reasoning_summary
-        self.reasoning_effort = reasoning_effort or None
-        self.response_schema = response_schema
+        self._custom_hooks = options.pop("hooks", None) or {}
+        self.working_directory = options.pop("working_directory", None)
+        self.cli_url = options.pop("cli_url", None)
+        self.connection_token = (
+            options.pop("connection_token", None)
+            or os.getenv("COPILOT_CONNECTION_TOKEN")
+        )
+        self.timeout = options.pop("timeout", 120.0)
+        self.enable_builtin_tools = options.pop("enable_builtin_tools", False)
+        self.reasoning_summary = options.pop("reasoning_summary", "detailed")
+        self.reasoning_effort = options.pop("reasoning_effort", None) or None
+        self.response_schema = options.pop("response_schema", None)
+        super().__init__(
+            agent_name,
+            agent_description,
+            model=model,
+            system_prompt=system_prompt,
+            knowledge_extractor=knowledge_extractor,
+            **options,
+        )
         self._delegation_history: list[dict[str, str]] = []
-        self.tools: list[CopilotTool] = []
-        self._custom_hooks = hooks or {}
         self._client: CopilotClient | None = None
         self._session = None
-
-    @contextmanager
-    def _activate_workflow_context(self):
-        """Restore the active agent span inside SDK callback tasks."""
-        if self._active_trace_context is None:
-            yield
-            return
-
-        token = otel_context.attach(self._active_trace_context)
-        try:
-            yield
-        finally:
-            otel_context.detach(token)
-
-    def _set_session_attribute(self, span) -> None:
-        if self._active_session_id:
-            span.set_attribute("session.id", self._active_session_id)
 
     def extract_token_usage(self, provider_data: object) -> TokenUsage | None:
         """Extract exact counts from a Copilot SDK assistant usage event."""
@@ -171,8 +169,7 @@ class CopilotMCPAgent(Agent):
         if not selected:
             return task
 
-        context_json = json.dumps(selected, ensure_ascii=True)
-        return f"TASK:\n{task}\n\nIMPORTANT_CONVERSATION_HISTORY:\n{context_json}"
+        return self.delegator.format_task(task, json.dumps(selected, ensure_ascii=True))
 
     def convert_mcp_tool_to_model_format(self, tool: MCPTool) -> CopilotTool:
         """Convert an MCP tool into a Copilot SDK custom tool."""
@@ -180,13 +177,13 @@ class CopilotMCPAgent(Agent):
             raise ValueError("Tool inputSchema must be a dict")
 
         async def call_mcp_tool(invocation: ToolInvocation) -> ToolResult:
-            with self._activate_workflow_context():
-                with self.tracer.start_as_current_span("mcp.call") as span:
+            with self.telemetry.activate_workflow_context():
+                with self.telemetry.start_span("mcp.call") as span:
                     span.set_attribute("openinference.span.kind", "TOOL")
                     span.set_attribute("tool.name", tool.name)
                     arguments = invocation.arguments or {}
                     span.set_attribute("input.value", str(arguments))
-                    self._set_session_attribute(span)
+                    self.telemetry.set_session_attribute(span)
 
                     mcp_client = self.tool_name_to_client.get(tool.name)
                     if mcp_client is None:
@@ -271,7 +268,7 @@ class CopilotMCPAgent(Agent):
                         text_result_for_llm="The required agent_task argument is missing.",
                         result_type="failure",
                     )
-                with self._activate_workflow_context():
+                with self.telemetry.activate_workflow_context():
                     try:
                         delegated_task = await self._build_delegated_task(task)
                         result = await self.call_agent(agent_name, delegated_task, image_path)
@@ -445,13 +442,13 @@ class CopilotMCPAgent(Agent):
 
     def _trace_assistant_message(self, message: AssistantMessageData) -> None:
         # Completed child spans can be exported while the full agent turn is still open.
-        with self.tracer.start_as_current_span(
-            "assistant.message", context=self._active_trace_context,
+        with self.telemetry.start_span(
+            "assistant.message", context=self.telemetry.active_context,
         ) as span:
             span.set_attribute("openinference.span.kind", "LLM")
             span.set_attribute("llm.model_name", message.model or self.model)
             span.set_attribute("copilot.message_id", message.message_id)
-            self._set_session_attribute(span)
+            self.telemetry.set_session_attribute(span)
             if message.api_call_id:
                 span.set_attribute("copilot.api_call_id", message.api_call_id)
             if message.phase:
@@ -486,18 +483,15 @@ class CopilotMCPAgent(Agent):
         self.last_streamed_response = ""
         self._delegation_history.append({"role": "user", "content": message})
         self._delegation_history = self._delegation_history[-self.max_message_queue_depth:]
-        parent_context = self._inherited_trace_context
-        session_id = self._inherited_session_id or str(uuid4())
-        with self.tracer.start_as_current_span("agent.run", context=parent_context) as span:
+        parent_context = self.telemetry.inherited_context
+        session_id = self.telemetry.inherited_session_id or str(uuid4())
+        with self.telemetry.start_span("agent.run", context=parent_context) as span:
             span.set_attribute("openinference.span.kind", "AGENT")
             span.set_attribute("llm.model_name", self.model)
             span.set_attribute("input.value", str(message))
             span.set_attribute("session.id", session_id)
 
-            previous_context = self._active_trace_context
-            previous_session_id = self._active_session_id
-            self._active_trace_context = otel_context.get_current()
-            self._active_session_id = session_id
+            previous_session = self.telemetry.begin_session(session_id)
 
             try:
                 session = await self._ensure_session()
@@ -549,8 +543,7 @@ class CopilotMCPAgent(Agent):
                 raise
             finally:
                 self._finish_usage_run(span)
-                self._active_trace_context = previous_context
-                self._active_session_id = previous_session_id
+                self.telemetry.end_session(previous_session)
 
             span.set_attribute("output.value", content)
             span.set_status(trace.Status(trace.StatusCode.OK))

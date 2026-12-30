@@ -5,6 +5,7 @@
     "model": "auto",
     "message": null,
     "managedCopilotFallback": true,
+    "enableBuiltinTools": true,
     "timeout": 600,
     "stream": true,
     "reasoningSummary": "detailed",

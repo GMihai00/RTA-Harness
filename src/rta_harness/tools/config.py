@@ -8,9 +8,6 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_CONFIG_PATH = Path("agents.json")
-
-
 @dataclass(frozen=True)
 class MCPServerConfig:
     name: str
@@ -47,6 +44,7 @@ class FleetConfig:
     delegation_prompt: str
     mcp_servers: dict[str, MCPServerConfig]
     agents: dict[str, AgentConfig]
+    default_enable_builtin_tools: bool = False
 
 
 def _require_string(value: Any, location: str) -> str:
@@ -65,12 +63,30 @@ def _string_list(value: Any, location: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def load_fleet_config(path: str | Path = DEFAULT_CONFIG_PATH) -> FleetConfig:
-    config_path = Path(path).expanduser().resolve()
+def _read_config_text(path: str | Path | None) -> tuple[Path, str]:
+    default_path = Path("agents.json")
+    config_path = default_path if path is None else Path(path).expanduser()
+    config_path = config_path.resolve()
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        return config_path, config_path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
-        raise ValueError(f"Agent config does not exist: {config_path}") from exc
+        if path is not None:
+            raise ValueError(f"Agent config does not exist: {config_path}") from exc
+
+    home_config_path = (Path.home() / default_path).resolve()
+    try:
+        return home_config_path, home_config_path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"Agent config does not exist: {config_path} or {home_config_path}"
+        ) from exc
+
+
+def load_fleet_config(path: str | Path | None = None) -> FleetConfig:
+    """Load a fleet config, trying ./agents.json then ~/agents.json by default."""
+    config_path, text = _read_config_text(path)
+    try:
+        raw = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(
             f"Invalid JSON in agent config {config_path}: "
@@ -186,9 +202,9 @@ def load_fleet_config(path: str | Path = DEFAULT_CONFIG_PATH) -> FleetConfig:
     default_provider = _require_string(
         defaults.get("provider"), "defaults.provider"
     )
-    if default_provider not in {"ollama", "ghcopilot", "remote"}:
+    if default_provider not in {"ollama", "ghcopilot"}:
         raise ValueError(
-            "defaults.provider must be one of: ollama, ghcopilot, remote"
+            "defaults.provider must be one of: ollama, ghcopilot"
         )
     default_url = defaults.get("url")
     if default_url is not None:
@@ -198,6 +214,9 @@ def load_fleet_config(path: str | Path = DEFAULT_CONFIG_PATH) -> FleetConfig:
         raise ValueError(
             "defaults.managedCopilotFallback must be a boolean"
         )
+    default_enable_builtin_tools = defaults.get("enableBuiltinTools", False)
+    if not isinstance(default_enable_builtin_tools, bool):
+        raise ValueError("defaults.enableBuiltinTools must be a boolean")
     default_extractor = defaults.get("knowledgeExtractor", "semantic")
     if default_extractor not in {"semantic", "delegated", "none"}:
         raise ValueError(
@@ -254,4 +273,5 @@ def load_fleet_config(path: str | Path = DEFAULT_CONFIG_PATH) -> FleetConfig:
         ),
         mcp_servers=mcp_servers,
         agents=agents,
+        default_enable_builtin_tools=default_enable_builtin_tools,
     )

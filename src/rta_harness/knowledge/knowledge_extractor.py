@@ -9,7 +9,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .agent import Agent
+from ..models.agent import Agent
 
 
 class IKnowledgeExtractor(ABC):

@@ -8,8 +8,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import AsyncMock, Mock, patch
 
-from rta_harness import cli
-from rta_harness.config import load_fleet_config
+from rta_harness.tools import cli
+from rta_harness.tools.config import load_fleet_config
 
 
 def write_config(directory: str, agents: list[dict] | None = None) -> Path:
@@ -95,6 +95,33 @@ class ModelsCliTests(unittest.TestCase):
             args.knowledge_extractor_model, "extractor-model"
         )
 
+    def test_removed_remote_provider_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = write_config(directory)
+            raw = json.loads(path.read_text())
+            raw["defaults"]["provider"] = "remote"
+            path.write_text(json.dumps(raw))
+            with self.assertRaisesRegex(ValueError, "defaults.provider must be one of"):
+                load_fleet_config(path)
+
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as result:
+            cli.create_parser().parse_args(["chat", "--provider", "remote"])
+        self.assertEqual(result.exception.code, 2)
+        self.assertIn("invalid choice: 'remote'", stderr.getvalue())
+
+    def test_builtin_tools_config_defaults_to_off_and_requires_boolean(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = write_config(directory)
+            self.assertFalse(load_fleet_config(path).default_enable_builtin_tools)
+
+            raw = json.loads(path.read_text())
+            for value in ("true", 1, None):
+                with self.subTest(value=value):
+                    raw["defaults"]["enableBuiltinTools"] = value
+                    path.write_text(json.dumps(raw))
+                    with self.assertRaisesRegex(ValueError, "defaults.enableBuiltinTools"):
+                        load_fleet_config(path)
+
     def test_config_without_default_model_requires_explicit_cli_model(self):
         for setting in ("omitted", None):
             with self.subTest(setting=setting), tempfile.TemporaryDirectory() as directory:
@@ -145,6 +172,7 @@ class ModelsCliTests(unittest.TestCase):
             path = write_config(directory, [coordinator, worker])
             raw = json.loads(path.read_text(encoding="utf-8"))
             raw["defaults"]["agent"] = "coordinator"
+            raw["defaults"]["enableBuiltinTools"] = True
             path.write_text(json.dumps(raw), encoding="utf-8")
             config = load_fleet_config(path)
 
@@ -166,6 +194,9 @@ class ModelsCliTests(unittest.TestCase):
             agents = asyncio.run(cli._build_agents(args, config))
 
         first.register_agents.assert_called_once_with([second])
+        for call in agent_class.call_args_list:
+            self.assertNotIn("think", call.kwargs)
+            self.assertIs(call.kwargs["enable_builtin_tools"], True)
         self.assertIn(
             "Delegate matching work or answer directly.",
             agent_class.call_args_list[0].args[2],
@@ -258,7 +289,7 @@ class ModelsCliTests(unittest.TestCase):
             managed_copilot_fallback=True,
         )
 
-        with patch.object(cli, "is_port_open", return_value=False):
+        with patch.object(cli, "_is_port_open", return_value=False):
             cli._prepare_copilot_connection(args, None)
 
         self.assertIsNone(args.url)
@@ -270,7 +301,7 @@ class ModelsCliTests(unittest.TestCase):
             managed_copilot_fallback=False,
         )
 
-        with patch.object(cli, "is_port_open", return_value=False):
+        with patch.object(cli, "_is_port_open", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "not reachable"):
                 cli._prepare_copilot_connection(args, None)
 
