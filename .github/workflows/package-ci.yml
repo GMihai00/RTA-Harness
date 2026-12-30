@@ -6,28 +6,53 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened]
-    paths:
-      - "src/**"
-      - "pyproject.toml"
-      - ".github/workflows/package-ci.yml"
-      - ".github/workflows/grype-audit.yml"
 
 permissions:
   contents: read
 
+env:
+  # Pull requests run the build, tests, and audits only when one of these paths changes.
+  PACKAGE_PATHS: >-
+    src
+    pyproject.toml
+    .github/workflows/package-ci.yml
+    .github/workflows/grype-audit.yml
+
 jobs:
   build-wheel:
     runs-on: ubuntu-latest
+    outputs:
+      package-changed: ${{ steps.changes.outputs.package-changed }}
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Check for package changes
+        id: changes
+        run: |
+          # A PR checkout is the merge commit; its first parent is the base branch.
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            read -ra paths <<< "$PACKAGE_PATHS"
+            changed="$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")"
+          else
+            changed="manual or release run"
+          fi
+          if [[ -n "$changed" ]]; then
+            echo "package-changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No package files changed; skipping build, tests, and audits."
+            echo "package-changed=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v6
+        if: steps.changes.outputs.package-changed == 'true'
         with:
           python-version: "3.12"
       - name: Build wheel
+        if: steps.changes.outputs.package-changed == 'true'
         run: python -m pip wheel --no-deps . --wheel-dir dist
       - uses: actions/upload-artifact@v4
+        if: steps.changes.outputs.package-changed == 'true'
         with:
           name: package-wheel
           path: dist/*.whl
@@ -35,6 +60,7 @@ jobs:
 
   unit-tests:
     needs: build-wheel
+    if: needs.build-wheel.outputs.package-changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -54,11 +80,14 @@ jobs:
 
   wheel-audit:
     needs: build-wheel
+    if: needs.build-wheel.outputs.package-changed == 'true'
     uses: ./.github/workflows/grype-audit.yml
     with:
       wheel-artifact: package-wheel
 
   dependency-audit:
+    needs: build-wheel
+    if: needs.build-wheel.outputs.package-changed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -73,4 +102,35 @@ jobs:
         run: python -m pip_audit --strict .
 
   grype-audit:
+    needs: build-wheel
+    if: needs.build-wheel.outputs.package-changed == 'true'
     uses: ./.github/workflows/grype-audit.yml
+
+  ci-passed:
+    if: always()
+    needs: [build-wheel, unit-tests, wheel-audit, dependency-audit, grype-audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check package CI results
+        env:
+          PACKAGE_CHANGED: ${{ needs.build-wheel.outputs.package-changed }}
+          RESULTS: >-
+            build-wheel=${{ needs.build-wheel.result }}
+            unit-tests=${{ needs.unit-tests.result }}
+            wheel-audit=${{ needs.wheel-audit.result }}
+            dependency-audit=${{ needs.dependency-audit.result }}
+            grype-audit=${{ needs.grype-audit.result }}
+        run: |
+          # Package jobs must all succeed, or all be skipped when nothing relevant changed.
+          expected=success
+          [[ "$PACKAGE_CHANGED" == "false" ]] && expected=skipped
+          for entry in $RESULTS; do
+            job="${entry%%=*}"
+            result="${entry#*=}"
+            want="$expected"
+            [[ "$job" == "build-wheel" ]] && want=success
+            if [[ "$result" != "$want" ]]; then
+              echo "::error::$job finished as '$result' (expected '$want')."
+              exit 1
+            fi
+          done

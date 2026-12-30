@@ -386,12 +386,14 @@ responses, particularly the schema-instructed JSON path used for Claude models.
 
 ## Tests and builds
 
-The [Package CI workflow](.github/workflows/package-ci.yml) runs when a
-pull request targeting `master` is opened, updated with new commits, or
-reopened, if it changes `src/`, `pyproject.toml`, the workflow itself, or
-the [shared Grype workflow](.github/workflows/grype-audit.yml). It can also be
-run manually from **Actions → Python package CI → Run workflow**, and the
-publish workflow reuses it before releasing. Every run:
+The [Package CI workflow](.github/workflows/package-ci.yml) runs for every pull
+request targeting `master`, when started manually from **Actions → Python
+package CI → Run workflow**, and when called by the publish workflow. Its first
+step checks whether the PR changes any path in the workflow's `PACKAGE_PATHS`
+variable: `src/`, `pyproject.toml`, the Package CI workflow, or the
+[shared Grype workflow](.github/workflows/grype-audit.yml). If not, the build,
+tests, and audits are skipped. Manual and publish runs always
+run them. When they run, the workflow:
 
 - builds the wheel once, then runs the unit tests against the installed wheel
   and scans the unpacked wheel with Grype;
@@ -400,10 +402,13 @@ publish workflow reuses it before releasing. Every run:
 - audits the resolved dependencies with Grype, which fails on high or critical
   findings.
 
+The final `ci-passed` job passes only if every package job succeeded, or if all
+were skipped because no package files changed.
+
 There is no push-triggered workflow on `master`; changes are expected to land
-through pull requests. GitHub does not enforce that by default. Add a branch
-ruleset for `master` under **Settings → Rules → Rulesets** that requires a pull
-request and the Package CI checks before merging.
+through pull requests. To enforce that, add a `master` branch ruleset under
+**Settings → Rules → Rulesets** that requires a pull request and the
+`ci-passed` status check before merging.
 
 Run the tests and build a wheel from the repository root:
 
