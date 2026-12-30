@@ -462,19 +462,15 @@ must be `master`.
 
 ## Publishing to PyPI
 
-The [publish workflow](.github/workflows/publish-package.yml) runs only when
-manually dispatched from `master` in the **Actions** tab:
+1. Update `[project].version` in [pyproject.toml](pyproject.toml) to a version
+   that hasn't been published, and merge the change into `master`.
+2. Go to **Actions → Publish Python package → Run workflow**, select `master`,
+   and run it. The [publish workflow](.github/workflows/publish-package.yml)
+   takes no inputs. It first fails if that version is already on PyPI, then
+   runs Package CI and publishes the wheel only if all checks pass.
 
-1. Run **Publish Python package** with `operation: prepare` and choose a
-   `patch`, `minor`, or `major` bump. It opens a PR updating `pyproject.toml`.
-2. Review and merge the version-bump PR.
-3. Run the workflow again with `operation: publish` and the merged PR number.
-   The workflow checks the version on `master`, runs Package CI (wheel build,
-   unit tests, and audits), and publishes a wheel only if all checks pass.
-
-One-time setup: allow GitHub Actions to create pull requests in **Settings →
-Actions → General**. Create a GitHub environment named `pypi`, restrict it
-to `master`, and configure a [Trusted Publisher on PyPI](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+One-time setup: create a GitHub environment named `pypi`, restrict it to
+`master`, and configure a [Trusted Publisher on PyPI](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
 for this repository, workflow `publish-package.yml`, and environment `pypi`.
 Use a pending publisher for the first upload. No PyPI API token is needed.
 

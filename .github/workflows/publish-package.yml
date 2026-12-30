@@ -2,20 +2,6 @@ name: Publish Python package
 
 on:
   workflow_dispatch:
-    inputs:
-      operation:
-        description: Open a version-bump PR, or publish after merging it
-        type: choice
-        options: [prepare, publish]
-        required: true
-      bump:
-        description: Version bump (prepare only)
-        type: choice
-        options: [patch, minor, major]
-        required: true
-      release-pr:
-        description: Merged version-bump PR number (publish only)
-        type: string
 
 permissions:
   contents: read
@@ -23,7 +9,7 @@ permissions:
 concurrency: python-package-release
 
 jobs:
-  verify-branch:
+  verify-release:
     runs-on: ubuntu-latest
     steps:
       - name: Require master
@@ -32,69 +18,27 @@ jobs:
             echo "::error::This workflow must be dispatched from master."
             exit 1
           fi
-
-  prepare:
-    needs: verify-branch
-    if: inputs.operation == 'prepare'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Open version-bump PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUMP: ${{ inputs.bump }}
+      - name: Require an unpublished version
         run: |
-          version="$(python .github/scripts/release_version.py "$BUMP")"
-          branch="release/v$version"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch -c "$branch"
-          git add pyproject.toml
-          git commit -m "Bump package version to $version"
-          gh auth setup-git
-          git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base master --head "$branch" \
-            --title "Release Python package $version" \
-            --body "Merge this version bump, then manually dispatch the publish operation with this PR number."
-
-  verify-release:
-    needs: verify-branch
-    if: inputs.operation == 'publish'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Verify the merged version-bump PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_PR: ${{ inputs.release-pr }}
-        run: |
-          if [[ ! "$RELEASE_PR" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::Enter the merged release PR number."
-            exit 1
-          fi
-          version="$(python .github/scripts/release_version.py)"
-          branch="$(gh pr view "$RELEASE_PR" --json state,baseRefName,headRefName,isCrossRepository \
-            --jq 'select(.state == "MERGED" and .baseRefName == "master" and (.isCrossRepository | not)) | .headRefName')"
-          if [[ "$branch" != "release/v$version" ]]; then
-            echo "::error::The release PR must be merged into master and match version $version."
-            exit 1
-          fi
+          read -r name version < <(python -c 'import tomllib; p = tomllib.load(open("pyproject.toml", "rb"))["project"]; print(p["name"], p["version"])')
+          status="$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/$name/$version/json")"
+          case "$status" in
+            404) echo "$name $version is not on PyPI yet." ;;
+            200)
+              echo "::error::$name $version is already published on PyPI. Bump the version in pyproject.toml."
+              exit 1
+              ;;
+            *)
+              echo "::error::Could not check PyPI for $name $version (HTTP $status)."
+              exit 1
+              ;;
+          esac
 
   checks:
     needs: verify-release
