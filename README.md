@@ -486,4 +486,5 @@ standalone-specific changes are the `rta_harness` namespace, installable
 packaging and CLI entry points, local and home config lookup, explicit
 environment loading, opt-in tracing and domain-neutral instruction wording.
 Tests tied to clinical benchmark schemas/configs are intentionally excluded.
-No new license grant or package publication is implied.
+This standalone package is licensed under the [MIT License](LICENSE); that
+license does not apply to the original application.
