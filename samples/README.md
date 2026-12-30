@@ -3,12 +3,12 @@
 Runnable examples for `rta-harness`. Install the package first (see the
 [main README](../README.md#install)), then run from the repository root.
 
-| Sample                                | Shows                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [copilot_agent.py](./copilot_agent.py) | A single Copilot SDK agent.                                                                                                                       |
-| [ollama_agent.py](./ollama_agent.py)   | A single local Ollama agent, with optional image input.                                                                                           |
-| [multi_agent.py](./multi_agent.py)     | A Copilot coordinator delegating to `researcher` and `reviewer` specialists (Copilot or Ollama), with optional MCP tools and Phoenix tracing. |
-| [agents.json](./agents.json)           | The same multi-agent fleet, configured for the `rta-harness` CLI.                                                                               |
+| Sample | Shows |
+| --- | --- |
+| [copilot_agent.py](./copilot_agent.py) | A single Copilot SDK agent. |
+| [ollama_agent.py](./ollama_agent.py) | A single local Ollama agent, with optional image input. |
+| [multi_agent.py](./multi_agent.py) | A Copilot coordinator delegating to `researcher` and `reviewer` specialists (Copilot or Ollama), with optional MCP tools and Phoenix tracing. |
+| [agents.json](./agents.json) | The same multi-agent fleet, configured for the `rta-harness` CLI. |
 
 ## Starting the model servers
 
@@ -21,15 +21,10 @@ npm install -g @github/copilot
 copilot login
 ```
 
-Start a local headless runtime in one terminal:
+Start a local headless runtime in a separate terminal and point the samples at it:
 
 ```bash
 copilot --headless --port 4321
-```
-
-In the terminal where you run the samples, set:
-
-```bash
 export COPILOT_CLI_URL=localhost:4321
 ```
 
