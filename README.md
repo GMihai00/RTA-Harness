@@ -432,6 +432,14 @@ Tests use synthetic data, mock provider sessions, and an
 in-memory trace exporter. No running models, MCP servers, Phoenix instance or
 datasets are needed.
 
+## Contributing
+
+Create a branch from `master` for your changes and open a pull request targeting
+`master`. Before opening the PR, run the local checks described in
+[Tests and builds](#tests-and-builds). The
+Package CI workflow reports the `ci-passed` check, which should be required by
+the `master` branch ruleset before merging.
+
 ## Publishing to PyPI
 
 The [publish workflow](.github/workflows/publish-package.yml) runs only when
