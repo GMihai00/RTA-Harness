@@ -17,6 +17,7 @@ env:
     pyproject.toml
     .github/workflows/package-ci.yml
     .github/workflows/grype-audit.yml
+    .github/workflows/pip-audit.yml
 
 jobs:
   build-wheel:
@@ -88,18 +89,7 @@ jobs:
   dependency-audit:
     needs: build-wheel
     if: needs.build-wheel.outputs.package-changed == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Install pip-audit
-        run: python -m pip install pip-audit==2.10.1
-      - name: Audit Python dependencies
-        run: python -m pip_audit --strict .
+    uses: ./.github/workflows/pip-audit.yml
 
   grype-audit:
     needs: build-wheel

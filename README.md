@@ -391,9 +391,10 @@ request targeting `master`, when started manually from **Actions → Python
 package CI → Run workflow**, and when called by the publish workflow. Its first
 step checks whether the PR changes any path in the workflow's `PACKAGE_PATHS`
 variable: `src/`, `pyproject.toml`, the Package CI workflow, or the
-[shared Grype workflow](.github/workflows/grype-audit.yml). If not, the build,
-tests, and audits are skipped. Manual and publish runs always
-run them. When they run, the workflow:
+[shared Grype](.github/workflows/grype-audit.yml) or
+[pip-audit](.github/workflows/pip-audit.yml) workflow. If not, the build, tests,
+and audits are skipped. Manual and publish runs always run them. When they run,
+the workflow:
 
 - builds the wheel once, then runs the unit tests against the installed wheel
   and scans the unpacked wheel with Grype;
@@ -439,6 +440,23 @@ Create a branch from `master` for your changes and open a pull request targeting
 [Tests and builds](#tests-and-builds). The
 Package CI workflow reports the `ci-passed` check, which should be required by
 the `master` branch ruleset before merging.
+
+## Vulnerability scans
+
+To run only the vulnerability scans, use **Actions → Vulnerability scan →
+Run workflow** and select `master`. The
+[workflow](.github/workflows/vulnerability-scan.yml) builds a wheel for Grype
+and audits resolved dependencies with Grype and `pip-audit`. It does not run
+unit tests or publish anything.
+
+If a scan job fails, the workflow opens a "Vulnerability scan failed on master"
+issue or comments on the existing open issue with a link to the run. Scan jobs
+can also fail because of errors, so check the run for details. Package CI and
+publish runs do not create issues.
+
+The weekly schedule is disabled. To enable it, uncomment `schedule` in the
+workflow; GitHub will run it Mondays at 06:17 UTC on the default branch, which
+must be `master`.
 
 ## Publishing to PyPI
 
