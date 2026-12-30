@@ -386,20 +386,24 @@ responses, particularly the schema-instructed JSON path used for Claude models.
 
 ## Tests and builds
 
-The [PR package checks workflow](.github/workflows/pr-checks.yml) runs when a
+The [Package CI workflow](.github/workflows/package-ci.yml) runs when a
 pull request targeting `master` is opened, updated with new commits, or
-reopened, if it changes `src/`, `pyproject.toml`, the PR workflow itself, or
-the [shared Grype workflow](.github/workflows/grype-audit.yml). One job builds
-and installs the wheel, then runs the unit tests. A separate Grype job scans
-the resolved Python dependencies and fails on high or critical findings.
-Lower-severity findings are reported without failing the PR audit.
+reopened, if it changes `src/`, `pyproject.toml`, the workflow itself, or
+the [shared Grype workflow](.github/workflows/grype-audit.yml). It can also be
+run manually from **Actions → Python package CI → Run workflow**, and the
+publish workflow reuses it before releasing. Every run:
 
-The [package CI workflow](.github/workflows/package-ci.yml) runs on pushes to
-`master`, including merged pull requests, that change files under `src/` or
-the root `pyproject.toml`. It builds a wheel and runs two independent
-dependency audits: `pip-audit` fails on any known vulnerability it finds,
-while Grype uses the same high-or-critical threshold as the PR check.
-Check the **Actions** tab for build failures or audit findings.
+- builds the wheel once, then runs the unit tests against the installed wheel
+  and scans the unpacked wheel with Grype;
+- audits the resolved dependencies with `pip-audit`, which fails on any known
+  vulnerability;
+- audits the resolved dependencies with Grype, which fails on high or critical
+  findings.
+
+There is no push-triggered workflow on `master`; changes are expected to land
+through pull requests. GitHub does not enforce that by default. Add a branch
+ruleset for `master` under **Settings → Rules → Rulesets** that requires a pull
+request and the Package CI checks before merging.
 
 Run the tests and build a wheel from the repository root:
 
@@ -433,7 +437,7 @@ manually dispatched from `master` in the **Actions** tab:
 2. Review and merge the version-bump PR.
 3. Run the workflow again with `operation: publish` and the merged PR number.
    The workflow checks the version on `master`, runs Package CI (wheel build,
-   `pip-audit`, and Grype), and publishes a wheel only if all checks pass.
+   unit tests, and audits), and publishes a wheel only if all checks pass.
 
 One-time setup: allow GitHub Actions to create pull requests in **Settings →
 Actions → General**. Create a GitHub environment named `pypi`, restrict it
