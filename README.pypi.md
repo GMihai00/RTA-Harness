@@ -98,7 +98,7 @@ finally:
     provider.shutdown()
 ```
 
-![Sample Otel trace orchestration Pheonix dashboard view](./misc/Pheonix.png)
+![Sample Otel trace orchestration Pheonix dashboard view](https://raw.githubusercontent.com/GMihai00/RTA-Harness/master/misc/Pheonix.png)
 
 
 ## Tools - CLI
@@ -160,7 +160,6 @@ agents from different providers can be mixed in the same fleet.
 Every pull request is audited with `pip-audit` and Grype for known
 vulnerabilities in the package's dependencies. Vulnerability fixes and
 dependency patches are shipped as new patch releases, so keep the package
-up to date with `python -m pip install --upgrade rta-harness`. Please report
-suspected vulnerabilities privately through the repository's
-[Security tab](https://github.com/GMihai00/RTA-Harness/security) rather than in
-a public issue.
+up to date with `python -m pip install --upgrade rta-harness`. To report a
+suspected vulnerability, [open an issue](https://github.com/GMihai00/RTA-Harness/issues/new)
+asking for a private contact, without including any vulnerability details.
