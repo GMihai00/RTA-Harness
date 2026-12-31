@@ -390,7 +390,7 @@ The [Package CI workflow](.github/workflows/package-ci.yml) runs for every pull
 request targeting `master`, when started manually from **Actions → Python
 package CI → Run workflow**, and when called by the publish workflow. Its first
 step checks whether the PR changes any path in the workflow's `PACKAGE_PATHS`
-variable: `src/`, `pyproject.toml`, the Package CI workflow, or the
+variable: `src/`, `pyproject.toml`, `README.pypi.md`, the Package CI workflow, or the
 [shared Grype](.github/workflows/grype-audit.yml) or
 [pip-audit](.github/workflows/pip-audit.yml) workflow. If not, the build, tests,
 and audits are skipped. Manual and publish runs always run them. When they run,
@@ -461,6 +461,8 @@ workflow; GitHub will run it Mondays at 06:17 UTC on the default branch, which
 must be `master`.
 
 ## Publishing to PyPI
+
+The PyPI project description comes from [README.pypi.md](README.pypi.md).
 
 1. Update `[project].version` in [pyproject.toml](pyproject.toml) to a version
    that hasn't been published, and merge the change into `master`.

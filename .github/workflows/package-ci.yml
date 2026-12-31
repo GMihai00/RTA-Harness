@@ -15,6 +15,7 @@ env:
   PACKAGE_PATHS: >-
     src
     pyproject.toml
+    README.pypi.md
     .github/workflows/package-ci.yml
     .github/workflows/grype-audit.yml
     .github/workflows/pip-audit.yml

@@ -9,6 +9,7 @@ Runnable examples for `rta-harness`. Install the package first (see the
 | [ollama_agent.py](./ollama_agent.py) | A single local Ollama agent, with optional image input. |
 | [multi_agent.py](./multi_agent.py) | A Copilot coordinator delegating to `researcher` and `reviewer` specialists (Copilot or Ollama), with optional MCP tools and Phoenix tracing. |
 | [agents.json](./agents.json) | The same multi-agent fleet, configured for the `rta-harness` CLI. |
+| [mcp_server.py](./mcp_server.py) | A local temperature-conversion tool for testing MCP calls and their traces. |
 
 ## Starting the model servers
 
@@ -104,6 +105,28 @@ python samples/multi_agent.py --trace "..."
 
 Copilot agents need tools and sub-agents registered before their first
 `chat()`, so registration happens before the coordinator is called.
+
+## Trace a local MCP tool call
+
+Start the sample MCP server and leave it running:
+
+```bash
+python samples/mcp_server.py
+```
+
+Start [Phoenix](https://arize.com/docs/phoenix/self-hosting/deployment-options/docker)
+on port 6006, then run in another terminal:
+
+```bash
+python samples/multi_agent.py --trace --mcp-url http://127.0.0.1:8000/mcp \
+  "Delegate to the researcher and ask it to use the temperature tool to convert 25 C to Fahrenheit."
+```
+
+Open [Phoenix](http://localhost:6006), select the latest trace, and expand
+`agent.run` → `agent.call` → the researcher's `agent.run` → `mcp.call`.
+The tool span shows the arguments, result, duration, and status if the model
+chose to call the tool. See the [PyPI guide](../README.pypi.md#trace-a-request-in-phoenix)
+for how to read the trace and configure another receiver.
 
 ## Multi-agent from the CLI
 

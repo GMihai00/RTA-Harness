@@ -40,10 +40,7 @@ def build_specialist(provider: str, name: str, description: str, prompt: str):
     )
 
 
-async def main(args: argparse.Namespace) -> None:
-    if args.trace:
-        setup_phoenix_tracing()
-
+async def run_agents(args: argparse.Namespace) -> None:
     researcher = build_specialist(
         args.specialist_provider,
         "researcher",
@@ -86,6 +83,15 @@ async def main(args: argparse.Namespace) -> None:
             await asyncio.gather(
                 *(agent.close() for agent in agents if hasattr(agent, "close"))
             )
+
+
+async def main(args: argparse.Namespace) -> None:
+    provider = setup_phoenix_tracing() if args.trace else None
+    try:
+        await run_agents(args)
+    finally:
+        if provider is not None:
+            provider.shutdown()
 
 
 if __name__ == "__main__":
